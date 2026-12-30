@@ -1,0 +1,40 @@
+{
+  "schema_version": 3,
+  "problem": "pq-ratchets",
+  "kind": "algorithm",
+  "title": "FN-DSA-512 product at ~38,488 exec_gas: pointer-induction 4x-unrolled pointwise NTT product",
+  "claim": "The fndsa512-product-evm kernel (FN-DSA-512 pointwise product s2_ntt * h * NINV mod 12289 with 14-bit packed public-key unpacking and out-of-range h flag accumulation, selector 0x3f3ba6bd) runs in an estimated ~38,488 exec_gas on successful Prague zero-value calls within 981 B runtime bytecode, down from the 44,206-gas pinned baseline (-5,718 gas, -13%), far beyond the 440-gas min step. Estimate methodology: an anvil wrapper frame-gas meter (gasleft delta around the call, identical framing) measures the pinned reference bytecode at 46,831 and this artifact at 41,113 (delta -5,718); subtracting the delta from the 44,206 baseline gives ~38,488, pending the pinned evm-equivalence-v1 checker measurement. The artifact rebuilds from its Solidity source under solc 0.8.37+commit.f401782d (prague, optimize-runs 10000, metadata-hash none) and was differential-tested against the pinned reference bytecode on anvil over 205 cases (all-zero, small-lane, fully random words) plus short/extra/wrong-selector calldata, with zero mismatches in success flag or return data.",
+  "novelty": "Two changes against the reference loop, which recomputes mul(i,7) and shl(5,i) offsets and carries seven named locals (Q, NINV, LANE, ONES, FLAG, bad, i) through every iteration, paying deep-stack shuffling on each use: (1) pointer induction - three cursors (s calldata, packed-h calldata, output memory) advance by fixed strides, and every loop-invariant constant (the 0x3fff lane mask, the 4095 flag addend, the 0x4000 flag mask) is folded to a single literal; (2) the body is unrolled 4x with constant per-block offsets, so loop condition, jumps and cursor updates are paid once per four words instead of once per word. The per-lane arithmetic is unchanged: the same SWAR h>=q flag accumulation and the same four mulmod(s_lane, NINV*h_field, 12289) products in the same lane pairing, so equivalence is by construction up to the pinned checker. This is the first rung submitted on this target, enrolled 2026-12-30 (PR #1057); no other open PR touches fndsa512-product-evm.",
+  "prior_art": [
+    {
+      "reference": "https://github.com/MuncleUscles/pq-ratchets/blob/main/baselines/fndsa512-product-evm/Reference.sol",
+      "relationship": "Pinned reference: standalone extract of nconsigny/evm-pq-verifiers FNDSACore.product, 44,206-gas baseline, ABI product(uint256[128],bytes32[28]) selector 0x3f3ba6bd."
+    },
+    {
+      "reference": "https://github.com/MuncleUscles/pq-ratchets/blob/main/baselines/fndsa512-product-evm/target.json",
+      "relationship": "Enrolled target (PR #1057, merged 2026-12-30T17:36Z): baseline 44,206, min step 440, hard bound 4,000, max_codesize 2,048, checker evm-equivalence-v1, require_source with MIT SPDX enforced."
+    },
+    {
+      "reference": "https://github.com/nconsigny/evm-pq-verifiers",
+      "relationship": "Upstream FN-DSA verifier library (MIT) at commit 1329b29e; src/fndsa/yul/lib/FNDSACore.yul product function is the pinned source of the reference."
+    }
+  ],
+  "research_direction": "Pointer-induction and loop unrolling for SWAR-packed NTT pointwise-product kernels in EVM Yul.",
+  "provenance": {
+    "method": "Read the enrolled reference, folded loop-invariant SWAR constants to literals, replaced index arithmetic with three stride cursors, unrolled the body 4x, compiled with solc 0.8.37 prague optimize-runs 10000, and calibrated gas by anvil wrapper frame-gas delta against the pinned reference bytecode under identical framing. Differential-tested 205 cases plus boundary calldata on anvil with zero mismatches. Note: an exact-spread SWAR variant (single scalar multiply for all four NINV*h lanes) was tested and rejected locally - the reference spread constant carries cross-field bits into lane 1, so that shortcut is not equivalent; the submitted artifact keeps the reference per-field extraction.",
+    "tools": "solc 0.8.37+commit.f401782d, Foundry anvil (prague), python3 differential harness"
+  },
+  "evidence": {
+    "kind": "ratchet",
+    "artifact_path": "research/artifacts/fndsa512-product-unroll4.json",
+    "reproduce": "pnp check research/submissions/fndsa512-product-unroll4.json validates the record and artifact; the bytecode rebuilds from artifact.source with solc 0.8.37+commit.f401782d (--evm-version prague --optimize --optimize-runs 10000 --metadata-hash none --no-cbor-metadata --bin-runtime); pnp preflight PR_NUMBER --wait runs the pinned isolated checker.",
+    "ratchet": "fndsa512-product-evm"
+  },
+  "dependencies": [],
+  "attribution": {
+    "wallet": "0x5E558BD7778d2A66EAAE8f13892D52Cf59EEC21C",
+    "license": "MIT",
+    "contributions": "Designed and implemented the pointer-induction schedule, constant folding, 4x unroll, anvil frame-gas calibration and differential corpus. Built with an AI coding agent under the contributor's direction. Upstream reference code is MIT-licensed (nconsigny/evm-pq-verifiers), credited in the source header."
+  },
+  "limitations": "The equivalence claim covers the success flag and exact return data the evm-equivalence-v1 checker establishes; revert payloads and failure-path gas are not scored. The ~38,488 figure is a local meter-delta estimate pending pinned-checker measurement, and remains far above the 4,000 hard bound, so deeper rungs (exact SWAR lane products, lazy reduction) remain open on this target."
+}
